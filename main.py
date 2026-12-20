@@ -442,8 +442,8 @@ async def update_homepage_cache() -> None:
         WHERE users.privileges & 1
         """,
     )
-    years = int(playtime["total_playtime"]) // (60 * 60 * 24 * 365)
-    await redis.set("akatsuki:total_playtime_years", str(years))
+    hours = int(playtime["total_playtime"]) // (60 * 60)
+    await redis.set("akatsuki:total_playtime_hours", str(hours))
 
     print(f"Updated homepage cache in {time.time() - start_time:.2f} seconds")
 
