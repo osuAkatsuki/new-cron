@@ -339,42 +339,31 @@ async def update_hanayo_country_list() -> None:
 
 
 async def update_top_plays() -> None:
-    for table, whitelist_int in (
-        ("scores", 1),
-        ("scores_relax", 2),
-        ("scores_ap", 4),
+    """Cache the best osu!standard plays of all time for the admin panel."""
+    for combined_mode, scores_table in (
+        (0, "scores"),  # vn
+        (4, "scores_relax"),  # rx
+        (8, "scores_ap"),  # ap
     ):
-        query = f"""
-            SELECT users.username,
-                   users.id,
-                   ROUND(s.pp) AS pp
-              FROM {table} s
-         LEFT JOIN beatmaps b
-             USING (beatmap_md5)
-         LEFT JOIN users ON users.id = s.userid
-             WHERE s.play_mode = 0
-               AND s.completed = 3
-               AND b.ranked = 2
-               AND users.privileges & 1
-               AND users.whitelist & {whitelist_int}
-          ORDER BY s.pp DESC
-             LIMIT 1
-            """
+        top_plays = await db.fetchall(
+            f"""
+            SELECT u.username, s.userid, s.time, s.pp, s.play_mode, s.mods,
+                   b.song_name, b.beatmap_id
+            FROM {scores_table} s
+            INNER JOIN users u ON u.id = s.userid
+            INNER JOIN beatmaps b ON b.beatmap_md5 = s.beatmap_md5
+            WHERE s.completed = 3 AND s.play_mode = 0
+              AND u.privileges & 1 AND b.ranked = 2
+            ORDER BY s.pp DESC
+            LIMIT 20
+            """,
+        )
+        await redis.set(
+            f"akatsuki:top_plays:{combined_mode}",
+            json.dumps(top_plays, default=str),
+        )
 
-        result = await db.fetch(query)
-        async with redis.pipeline() as pipe:
-            if not result:
-                await redis.set(f"akatsuki:top:{table}:pp", 0)
-                await redis.set(f"akatsuki:top:{table}:id", 0)
-                await redis.set(f"akatsuki:top:{table}:name", "")
-            else:
-                await redis.set(f"akatsuki:top:{table}:pp", int(result["pp"]))
-                await redis.set(f"akatsuki:top:{table}:id", result["id"])
-                await redis.set(f"akatsuki:top:{table}:name", result["username"])
-
-            await pipe.execute()
-
-    print(f"Updated top play cache!")
+    print("Updated top play cache!")
 
 
 async def update_homepage_cache() -> None:
