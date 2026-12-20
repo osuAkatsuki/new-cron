@@ -7,8 +7,6 @@ from typing import Any, cast
 
 import redis.asyncio as aioredis
 import uvloop
-from aiohttp import ClientSession
-from cmyui.discord import Embed, Webhook
 from cmyui.mysql import AsyncSQLPool
 
 import settings
@@ -165,11 +163,6 @@ async def fix_user_titles() -> None:
 
     start_time = time.time()
 
-    # Normalize legacy supporter selections before checking current eligibility.
-    await db.execute(
-        "update users set user_title = 'premium' where cast(user_title as binary) = 'donor'",
-    )
-
     # Match getEligibleTitles in akatsuki-api/app/v1/self.go.
     # Preserve literal custom titles; NULL uses the current eligible default.
     await db.execute(
@@ -242,70 +235,6 @@ async def update_total_submitted_score_count() -> None:
     print(
         f"Updated total submitted score count in {time.time() - start_time:.2f} seconds",
     )
-
-
-FREEZE_MESSAGE = "has been automatically restricted due to a pending freeze."
-
-
-BOARD_MODES = {
-    "leaderboard": ("std", "taiko", "ctb", "mania"),
-    "relaxboard": ("std", "taiko", "ctb"),
-    "autoboard": ("std",),
-}
-
-
-async def freeze_expired_freeze_timers() -> None:
-    print("Freezing users with expired freeze timers")
-
-    expired_users = await db.fetchall(
-        "select id, username, privileges, frozen, country from users where frozen != 0 and frozen != 1",
-    )
-
-    start_time = int(time.time())
-    for user in expired_users:
-        new_priv = user["privileges"] & ~1
-
-        if int(user["frozen"]) != 0 and user["frozen"] > start_time:
-            continue
-
-        await db.execute(
-            "update users set privileges = %s, frozen = 0, ban_datetime = UNIX_TIMESTAMP() where id = %s",
-            (
-                new_priv,
-                user["id"],
-            ),
-        )
-
-        await redis.publish("peppy:ban", user["id"])
-
-        country = user["country"].lower()
-        async with redis.pipeline() as pipe:
-            for board, modes in BOARD_MODES.items():
-                for mode in modes:
-                    await pipe.zrem(f"ripple:{board}:{mode}", user["id"])
-                    if country != "xx":
-                        await pipe.zrem(f"ripple:{board}:{mode}:{country}", user["id"])
-            await pipe.execute()
-
-        await db.execute(
-            "insert into rap_logs (id, userid, text, datetime, through) values (null, %s, %s, UNIX_TIMESTAMP(), %s)",
-            (user["id"], FREEZE_MESSAGE, "Aika"),
-        )
-
-        # post to webhook
-        webhook = Webhook(settings.DISCORD_AC_WEBHOOK)
-        embed = Embed(color=0x542CB8)
-
-        embed.add_field(name="** **", value=f"{user['username']} {FREEZE_MESSAGE}")
-        embed.set_footer(text="Akatsuki Anticheat")
-        embed.set_thumbnail(url="https://akatsuki.pw/static/logos/logo.png")
-
-        webhook.add_embed(embed)
-
-        async with ClientSession() as session:
-            await webhook.post(session)
-
-    print(f"Froze all users in {time.time() - start_time:.2f} seconds")
 
 
 async def update_hanayo_country_list() -> None:
@@ -516,20 +445,6 @@ async def update_homepage_cache() -> None:
     years = int(playtime["total_playtime"]) // (60 * 60 * 24 * 365)
     await redis.set("akatsuki:total_playtime_years", str(years))
 
-    # New registrations (last 24h)
-    new_users = await db.fetch(
-        """
-        SELECT COUNT(*) AS cnt
-        FROM users
-        WHERE privileges & 1
-        AND register_datetime > UNIX_TIMESTAMP() - 86400
-        """,
-    )
-    await redis.set(
-        "akatsuki:new_registrations_24h",
-        str(new_users["cnt"]),
-    )
-
     print(f"Updated homepage cache in {time.time() - start_time:.2f} seconds")
 
 
@@ -544,7 +459,6 @@ async def main() -> None:
     await update_hanayo_country_list()
     await fix_supporter_badges()
     await update_total_submitted_score_count()
-    await freeze_expired_freeze_timers()
     await fix_user_titles()
     await update_top_plays()
     await update_homepage_cache()

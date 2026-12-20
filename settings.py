@@ -21,5 +21,3 @@ REDIS_USER = os.environ["REDIS_USER"]
 REDIS_PASS = os.environ["REDIS_PASS"]
 REDIS_DB = int(os.environ["REDIS_DB"])
 REDIS_USE_SSL = read_bool(os.environ["REDIS_USE_SSL"])
-
-DISCORD_AC_WEBHOOK = os.environ["DISCORD_AC_WEBHOOK"]
