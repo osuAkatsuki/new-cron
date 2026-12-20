@@ -443,7 +443,8 @@ async def update_homepage_cache() -> None:
     ]
 
     for combined_mode, rx, play_mode, scores_table, pp_threshold in mode_configs:
-        # Recent first places for this mode
+        # Recent first places for this mode. Score ids grow with time, and
+        # unlike the time they're in an index of scores_first.
         first_places = await db.fetchall(
             f"""
             SELECT sf.scoreid, sf.userid, u.username, u.country,
@@ -455,7 +456,7 @@ async def update_homepage_cache() -> None:
             INNER JOIN beatmaps b ON b.beatmap_md5 = sf.beatmap_md5
             INNER JOIN {scores_table} s ON s.id = sf.scoreid
             WHERE sf.rx = %s AND sf.mode = %s AND (u.privileges & 3) = 3
-            ORDER BY s.time DESC
+            ORDER BY sf.scoreid DESC
             LIMIT 10
             """,
             (rx, play_mode),
@@ -500,11 +501,9 @@ async def update_homepage_cache() -> None:
     if vn_std_high_pp:
         await redis.set("akatsuki:high_pp_plays_24h", vn_std_high_pp)
 
-    # Trending beatmaps (most played this week), from one scan of each
-    # scores table: plays per ranked or approved beatmap and play mode.
-    # `time` has no index, so every row is read either way: USE INDEX ()
-    # keeps that a table scan, instead of a walk of the (beatmap_md5,
-    # play_mode) index that looks up each row's time separately.
+    # Trending beatmaps (most played this week): plays per ranked or approved
+    # beatmap and play mode. Every value of `completed` is listed because the
+    # index that has `time` starts with it.
     all_plays: list[dict[str, Any]] = []
     for combined_mode, scores_table in (
         (0, "scores"),  # vn
@@ -517,8 +516,9 @@ async def update_homepage_cache() -> None:
                    recent.play_mode, recent.play_count
             FROM (
                 SELECT beatmap_md5, play_mode, COUNT(*) AS play_count
-                FROM {scores_table} USE INDEX ()
-                WHERE time > UNIX_TIMESTAMP() - 604800
+                FROM {scores_table}
+                WHERE completed IN (0, 1, 2, 3)
+                  AND time > UNIX_TIMESTAMP() - 604800
                 GROUP BY beatmap_md5, play_mode
             ) recent
             INNER JOIN beatmaps b ON b.beatmap_md5 = recent.beatmap_md5
