@@ -222,67 +222,25 @@ async def fix_user_titles() -> None:
     print(f"Fixed all user titles in {time.time() - start_time:.2f} seconds")
 
 
-async def update_total_submitted_score_counts() -> None:
-    print("Updating total submitted score counts")
+async def update_total_submitted_score_count() -> None:
+    print("Updating total submitted score count")
 
     start_time = time.time()
 
-    # scores
+    # Every submitted score gets the next id of its table, and keeps it used
+    # when it's deleted. Vanilla and autopilot don't start at 0.
     row = await db.fetch(
         """
-        SELECT AUTO_INCREMENT
-          FROM INFORMATION_SCHEMA.TABLES
-         WHERE TABLE_SCHEMA = 'akatsuki'
-           AND TABLE_NAME = 'scores'
-      ORDER BY AUTO_INCREMENT DESC
+        SELECT (SELECT COALESCE(MAX(id), 500000000) - 500000000 FROM scores)
+             + (SELECT COALESCE(MAX(id), 0) FROM scores_relax)
+             + (SELECT COALESCE(MAX(id), 6148914691236517204) - 6148914691236517204
+                  FROM scores_ap) AS total
         """,
     )
-    if row is None:
-        raise Exception("Couldn't fetch auto_increment for scores")
-
-    await redis.set(
-        "ripple:submitted_scores",
-        str(row["AUTO_INCREMENT"] - 500_000_000),
-    )
-
-    # scores_relax
-    row = await db.fetch(
-        """
-        SELECT AUTO_INCREMENT
-          FROM INFORMATION_SCHEMA.TABLES
-         WHERE TABLE_SCHEMA = 'akatsuki'
-           AND TABLE_NAME = 'scores_relax'
-      ORDER BY AUTO_INCREMENT DESC
-        """,
-    )
-    if row is None:
-        raise Exception("Couldn't fetch auto_increment for scores_relax")
-
-    await redis.set(
-        "ripple:submitted_scores_relax",
-        str(row["AUTO_INCREMENT"]),
-    )
-
-    # scores_ap
-    row = await db.fetch(
-        """
-        SELECT AUTO_INCREMENT
-          FROM INFORMATION_SCHEMA.TABLES
-         WHERE TABLE_SCHEMA = 'akatsuki'
-           AND TABLE_NAME = 'scores_ap'
-      ORDER BY AUTO_INCREMENT DESC
-        """,
-    )
-    if row is None:
-        raise Exception("Couldn't fetch auto_increment for scores_ap")
-
-    await redis.set(
-        "ripple:submitted_scores_ap",
-        str(row["AUTO_INCREMENT"] - 6_148_914_691_236_517_204),
-    )
+    await redis.set("akatsuki:submitted_scores", str(row["total"]))
 
     print(
-        f"Updated total submitted score counts in {time.time() - start_time:.2f} seconds",
+        f"Updated total submitted score count in {time.time() - start_time:.2f} seconds",
     )
 
 
@@ -596,7 +554,7 @@ async def main() -> None:
     await recalc_ranks()
     await update_hanayo_country_list()
     await fix_supporter_badges()
-    await update_total_submitted_score_counts()
+    await update_total_submitted_score_count()
     await freeze_expired_freeze_timers()
     await fix_user_titles()
     await update_top_plays()
