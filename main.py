@@ -151,7 +151,7 @@ async def fix_supporter_badges() -> None:
     )
 
     await db.execute(
-        "update users set can_custom_badge = ((privileges & 8388612) = 8388612 and donor_expire > %s)",
+        "update users set can_custom_badge = 0 where can_custom_badge and ((privileges & 8388612) != 8388612 or donor_expire <= %s)",
         (start_time,),
     )
 
