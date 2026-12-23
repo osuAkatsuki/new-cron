@@ -3,7 +3,7 @@ import asyncio
 import json
 import time
 from datetime import datetime, timezone
-from typing import Any, cast
+from typing import Any
 
 import redis.asyncio as aioredis
 import uvloop
@@ -63,77 +63,6 @@ async def disconnect() -> None:
     await redis.aclose()
 
     print("Disconnected from database and redis")
-
-
-STR_TO_INT_MODE = {"std": 0, "taiko": 1, "ctb": 2, "mania": 3}
-
-
-REDIS_BATCH_SIZE = 1000
-
-
-async def recalc_ranks() -> None:
-    print("Recalculating all user ranks")
-
-    start_time = int(time.time())
-    for rx in (0, 1, 2):
-        if rx == 0:
-            redis_board = "leaderboard"
-            modes = ("std", "taiko", "ctb", "mania")
-        elif rx == 1:
-            redis_board = "relaxboard"
-            modes = ("std", "taiko", "ctb")
-        else:  # rx == 2:
-            redis_board = "autoboard"
-            modes = ("std",)
-
-        for mode in modes:
-            users = await db.fetchall(
-                """
-                SELECT users.id, user_stats.pp, user_stats.latest_pp_awarded,
-                users.country, users.latest_activity, users.privileges
-                FROM users
-                LEFT JOIN user_stats on user_stats.user_id = users.id
-                WHERE user_stats.pp > 0
-                AND mode = %s
-                """,
-                (STR_TO_INT_MODE[mode] + (rx * 4),),
-            )
-            users = cast(list[dict[str, Any]], users)
-
-            rank_key = f"ripple:{redis_board}:{mode}"
-
-            for i in range(0, len(users), REDIS_BATCH_SIZE):
-                batch = users[i : i + REDIS_BATCH_SIZE]
-                async with redis.pipeline() as pipe:
-                    for user in batch:
-                        inactive_days = (
-                            (start_time - user["latest_pp_awarded"]) / 60 / 60 / 24
-                        )
-                        country = user["country"].lower()
-
-                        user_country_rank_key = f"{rank_key}:{country}"
-                        if (
-                            inactive_days < 60
-                            and user["privileges"] & 1
-                            and user["pp"] > 0
-                        ):
-                            await pipe.zadd(
-                                rank_key,
-                                {user["id"]: user["pp"]},
-                            )
-
-                            if country != "xx":
-                                await pipe.zadd(
-                                    user_country_rank_key,
-                                    {user["id"]: user["pp"]},
-                                )
-                        else:
-                            await pipe.zrem(rank_key, user["id"])
-                            await pipe.zrem(user_country_rank_key, user["id"])
-
-                    await pipe.execute()
-
-    print(f"Recalculated all ranks in {time.time() - start_time:.2f} seconds")
 
 
 async def fix_supporter_badges() -> None:
@@ -455,7 +384,6 @@ async def main() -> None:
 
     await connect()
 
-    await recalc_ranks()
     await update_hanayo_country_list()
     await fix_supporter_badges()
     await update_total_submitted_score_count()
