@@ -198,6 +198,8 @@ async def update_hanayo_country_list() -> None:
 
 async def update_top_plays() -> None:
     """Cache the best osu!standard plays of all time for the admin panel."""
+    # Many of the plays with the highest pp are of restricted users. The index is
+    # enough to skip those, so only the others are read in full.
     for combined_mode, scores_table in (
         (0, "scores"),  # vn
         (4, "scores_relax"),  # rx
@@ -207,12 +209,13 @@ async def update_top_plays() -> None:
             f"""
             SELECT u.username, s.userid, s.time, s.pp, s.play_mode, s.mods,
                    b.song_name, b.beatmap_id
-            FROM {scores_table} s
-            INNER JOIN users u ON u.id = s.userid
-            INNER JOIN beatmaps b ON b.beatmap_md5 = s.beatmap_md5
-            WHERE s.completed = 3 AND s.play_mode = 0
-              AND u.privileges & 1 AND b.ranked = 2
-            ORDER BY s.pp DESC
+            FROM {scores_table} best FORCE INDEX ({scores_table}_idx_top_plays)
+            STRAIGHT_JOIN users u ON u.id = best.userid AND u.privileges & 1
+            STRAIGHT_JOIN {scores_table} s ON s.id = best.id
+            STRAIGHT_JOIN beatmaps b
+                ON b.beatmap_md5 = s.beatmap_md5 AND b.ranked = 2
+            WHERE best.completed = 3 AND best.play_mode = 0
+            ORDER BY best.pp DESC
             LIMIT 20
             """,
         )
